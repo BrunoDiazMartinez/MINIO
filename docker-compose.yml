@@ -1,0 +1,74 @@
+version: "3.9"
+
+# ─────────────────────────────────────────────────────────
+# MINIO Storage Backend - Docker Compose
+# Levantar con: docker-compose up --build
+# ─────────────────────────────────────────────────────────
+
+services:
+  # ──────────────────────────────────────
+  # Servicio MinIO (Object Storage S3)
+  # ──────────────────────────────────────
+  minio:
+    image: minio/minio:latest
+    container_name: minio_server
+    restart: unless-stopped
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "${MINIO_PORT:-9000}:9000"       # API S3
+      - "${MINIO_CONSOLE_PORT:-9001}:9001" # Consola Web
+    volumes:
+      - minio_data:/data                 # Persistencia de archivos
+    networks:
+      - storage_network
+    healthcheck:
+      test: ["CMD", "mc", "ready", "local"]
+      interval: 30s
+      timeout: 20s
+      retries: 3
+
+  # ──────────────────────────────────────
+  # Servicio Backend Node.js
+  # ──────────────────────────────────────
+  backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    container_name: minio_backend
+    restart: unless-stopped
+    environment:
+      NODE_ENV: ${NODE_ENV:-production}
+      PORT: ${PORT:-3000}
+      MINIO_ENDPOINT: minio          # Nombre del servicio en la red interna
+      MINIO_PORT: 9000
+      MINIO_USE_SSL: "false"
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+      MINIO_BUCKET_NAME: ${MINIO_BUCKET_NAME}
+      MAX_FILE_SIZE_MB: ${MAX_FILE_SIZE_MB:-50}
+      ALLOWED_FILE_TYPES: ${ALLOWED_FILE_TYPES}
+    ports:
+      - "${PORT:-3000}:3000"
+    depends_on:
+      minio:
+        condition: service_healthy
+    networks:
+      - storage_network
+
+# ──────────────────────────────────────
+# Volúmenes persistentes
+# ──────────────────────────────────────
+volumes:
+  minio_data:
+    driver: local
+
+# ──────────────────────────────────────
+# Red interna entre servicios
+# ──────────────────────────────────────
+networks:
+  storage_network:
+    driver: bridge
